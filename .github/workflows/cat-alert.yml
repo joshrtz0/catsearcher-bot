@@ -1,0 +1,68 @@
+name: Cat alert
+# Each run checks the shelters, waits 15 minutes, then starts the next run.
+# The wait comes from the "wait-15-min" environment (Settings > Environments).
+on:
+  workflow_dispatch:
+    inputs:
+      show_all:
+        description: Post photos of every available cat (no ping)
+        type: boolean
+        default: false
+  schedule:
+    # Backup only: restarts the chain if it ever breaks.
+    - cron: "17 * * * *"
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: cat-check
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+      - name: Check both shelters
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          DISCORD_MENTION: "@everyone"
+        run: python3 cat_alert.py ${{ inputs.show_all && '--show-all' || '' }}
+      - name: Remember which cats were already posted
+        if: always()
+        run: |
+          [ -f seen.json ] || exit 0
+          git add seen.json
+          git diff --cached --quiet && exit 0
+          git config user.name "cat-alert"
+          git config user.email "cat-alert@users.noreply.github.com"
+          git commit -m "Update seen cats"
+          git push
+
+  next:
+    needs: check
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: wait-15-min
+    steps:
+      - name: Start the next check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          for try in 1 2 3 4 5; do
+            # A newer run carries on the chain itself, so only the newest one continues it.
+            if newest=$(gh run list --workflow cat-alert.yml --limit 1 --json databaseId --jq '.[0].databaseId'); then
+              if [ "${newest:-0}" -gt "$GITHUB_RUN_ID" ]; then
+                echo "Newer run $newest is already going."
+                exit 0
+              fi
+              gh workflow run cat-alert.yml --ref main && exit 0
+            fi
+            sleep 45
+          done
+          exit 1
