@@ -28,7 +28,7 @@ jobs:
           ref: main
       - name: Check both shelters
         env:
-          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.CATSEARCHERDISCORD || secrets.DISCORD_WEBHOOK_URL }}
           DISCORD_MENTION: "@everyone"
         run: python3 cat_alert.py ${{ inputs.show_all && '--show-all' || '' }}
       - name: Remember which cats were already posted
@@ -41,6 +41,13 @@ jobs:
           git config user.email "cat-alert@users.noreply.github.com"
           git commit -m "Update seen cats"
           git push
+      - name: Confirm the Discord link is still valid (posts nothing)
+        if: always()
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.CATSEARCHERDISCORD || secrets.DISCORD_WEBHOOK_URL }}
+        run: |
+          curl -fsS --retry 3 -o /dev/null "$DISCORD_WEBHOOK_URL"
+          echo "Discord link works."
 
   next:
     needs: check
